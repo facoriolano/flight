@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Flight Simulator - Florida Edition</title>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        #canvas-container { width: 100%; height: 100vh; display: block; }
+        
+        #ui-layer {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: white;
+            background: rgba(0, 0, 0, 0.6);
+            padding: 15px;
+            border-radius: 8px;
+            pointer-events: none;
+            user-select: none;
+            border: 1px solid rgba(255,255,255,0.2);
+        }
+
+        h1 { margin: 0 0 10px 0; font-size: 22px; color: #ffaa00; text-shadow: 1px 1px 2px black; }
+        p { margin: 5px 0; font-size: 14px; font-family: monospace; }
+        .hud-value { font-weight: bold; color: #00ff00; }
+        .dest-value { color: #00ffff; }
+
+        #controls-hint {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: rgba(255, 255, 255, 0.8);
+            font-size: 14px;
+            background: rgba(0,0,0,0.5);
+            padding: 10px 20px;
+            border-radius: 20px;
+            text-align: center;
+        }
+
+        #start-screen {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: linear-gradient(to bottom, #0f2027, #203a43, #2c5364);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            z-index: 10;
+        }
+        
+        button {
+            padding: 15px 40px;
+            font-size: 20px;
+            background: #ffaa00;
+            border: none;
+            color: #000;
+            font-weight: bold;
+            border-radius: 30px;
+            cursor: pointer;
+            margin-top: 30px;
+            box-shadow: 0 4px 15px rgba(255, 170, 0, 0.4);
+            transition: transform 0.2s, background 0.3s;
+        }
+        button:hover { background: #ffcc00; transform: scale(1.05); }
+    </style>
+</head>
+<body>
+
+    <!-- Tela Inicial -->
+    <div id="start-screen">
+        <h1 style="font-size: 40px; margin-bottom: 10px;">Cessna Flight Sim</h1>
+        <p style="font-size: 18px; color: #aaa;">Edição Flórida - Orlando & Miami</p>
+        <br>
+        <div style="background: rgba(0,0,0,0.3); padding: 20px; border-radius: 10px;">
+            <ul style="text-align: left; list-style: none; padding: 0; line-height: 1.8;">
+                <li>✈️ <b>Setas / WASD:</b> Pilotar</li>
+                <li>🚀 <b>Espaço:</b> Acelerar</li>
+                <li>🛑 <b>Shift:</b> Frear (Segure para pousar)</li>
+            </ul>
+        </div>
+        <button id="start-btn">INICIAR VOO EM ORLANDO</button>
+    </div>
+
+    <!-- HUD / Interface -->
+    <div id="ui-layer" style="display: none;">
+        <h1>INSTRUMENTOS</h1>
+        <p>VELOCIDADE: <span id="speed-val" class="hud-value">0</span> kt</p>
+        <p>ALTITUDE: <span id="alt-val" class="hud-value">0</span> ft</p>
+        <hr style="border-color: rgba(255,255,255,0.2);">
+        <p>DIST. ORLANDO (MCO): <span id="dist-mco" class="dest-value">0</span> km</p>
+        <p>DIST. MIAMI (MIA): <span id="dist-mia" class="dest-value">0</span> km</p>
+    </div>
+
+    <div id="controls-hint" style="display: none;">
+        <b>Dica:</b> Siga para o SUL (S) para encontrar Miami.
+    </div>
+
+    <div id="canvas-container"></div>
+
+    <!-- Importando Three.js via CDN -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+
+        // --- Configuração da Cena ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87CEEB); 
+        scene.fog = new THREE.Fog(0x87CEEB, 100, 1500); // Nevoeiro leve típico da umidade
+
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 3000);
+        
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+        // --- Luzes (Sol forte da Flórida) ---
+        const hemiLight = new THREE.HemisphereLight(0xffffff, 0xffffff, 0.6);
+        scene.add(hemiLight);
+
+        const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
+        dirLight.position.set(100, 300, -100);
+        dirLight.castShadow = true;
+        dirLight.shadow.mapSize.width = 4096;
+        dirLight.shadow.mapSize.height = 4096;
+        dirLight.shadow.camera.top = 200;
+        dirLight.shadow.camera.bottom = -200;
+        dirLight.shadow.camera.left = -200;
+        dirLight.shadow.camera.right = 200;
+        scene.add(dirLight);
+
+        // --- O Avião (Estilo Cessna 172) ---
+        const airplane = new THREE.Group();
+        const cessnaWhite = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3 });
+        const cessnaRed = new THREE.MeshStandardMaterial({ color: 0xcc0000, roughness: 0.3 });
+        const glassMat = new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.1, metalness: 0.5 });
+        const tireMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.9 });
+
+        // 1. Fuselagem Principal
+        const bodyGeo = new THREE.BoxGeometry(1.2, 1.4, 6);
+        // Arredondar um pouco visualmente com scale depois
+        const body = new THREE.Mesh(bodyGeo, cessnaWhite);
+        body.position.y = 0.5;
+        body.castShadow = true;
+        airplane.add(body);
+
+        // Nariz (Motor)
+        const noseGeo = new THREE.BoxGeometry(1.1, 1.1, 1.5);
+        const nose = new THREE.Mesh(noseGeo, cessnaWhite);
+        nose.position.set(0, 0.4, 3.2);
+        nose.castShadow = true;
+        airplane.add(nose);
+
+        // Janelas (Cockpit)
+        const windowGeo = new THREE.BoxGeometry(1.25, 0.8, 1.5);
+        const cockpit = new THREE.Mesh(windowGeo, glassMat);
+        cockpit.position.set(0, 0.9, 1.0);
+        airplane.add(cockpit);
+
+        // 2. Asas Altas (High Wing)
+        const wingGeo = new THREE.BoxGeometry(10, 0.3, 2);
+        const wing = new THREE.Mesh(wingGeo, cessnaWhite);
+        wing.position.set(0, 1.4, 1.0);
+        wing.castShadow = true;
+        airplane.add(wing);
+
+        // Suportes da Asa (Struts)
+        const strutGeo = new THREE.CylinderGeometry(0.05, 0.05, 2.5);
+        const strutL = new THREE.Mesh(strutGeo, cessnaWhite);
+        strutL.position.set(-1.5, 0.5, 1.0);
+        strutL.rotation.z = 0.5;
+        airplane.add(strutL);
+
+        const strutR = new THREE.Mesh(strutGeo, cessnaWhite);
+        strutR.position.set(1.5, 0.5, 1.0);
+        strutR.rotation.z = -0.5;
+        airplane.add(strutR);
+
+        // 3. Cauda
+        // Estabilizador Vertical
+        const vStabGeo = new THREE.BoxGeometry(0.2, 1.5, 1.5);
+        // Chanfrar geometria simples
+        const vStab = new THREE.Mesh(vStabGeo, cessnaRed); // Pintura vermelha na cauda
+        vStab.position.set(0, 1.2, -2.5);
+        vStab.rotation.x = -0.2;
+        vStab.castShadow = true;
+        airplane.add(vStab);
+
+        // Estabilizador Horizontal
+        const hStabGeo = new THREE.BoxGeometry(3.5, 0.2, 1.2);
+        const hStab = new THREE.Mesh(hStabGeo, cessnaRed);
+        hStab.position.set(0, 0.8, -2.2);
+        hStab.castShadow = true;
+        airplane.add(hStab);
+
+        // 4. Hélice
+        const propCenterGeo = new THREE.ConeGeometry(0.2, 0.5, 8);
+        propCenterGeo.rotateX(Math.PI/2);
+        const propCenter = new THREE.Mesh(propCenterGeo, new THREE.MeshStandardMaterial({color:0x555555}));
+        propCenter.position.set(0, 0.4, 4.0);
+        airplane.add(propCenter);
+
+        const bladeGeo = new THREE.BoxGeometry(2.8, 0.1, 0.05);
+        const propeller = new THREE.Mesh(bladeGeo, new THREE.MeshStandardMaterial({color:0x111111}));
+        propeller.position.set(0, 0.4, 3.95);
+        airplane.add(propeller);
+
+        // 5. Trem de Pouso (Triciclo)
+        // Dianteiro
+        const wheelGeo = new THREE.CylinderGeometry(0.3, 0.3, 0.2, 16);
+        wheelGeo.rotateZ(Math.PI/2);
+        const frontWheel = new THREE.Mesh(wheelGeo, tireMat);
+        frontWheel.position.set(0, -0.8, 2.5);
+        airplane.add(frontWheel);
+        
+        const frontLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1), new THREE.MeshStandardMaterial({color:0x888888}));
+        frontLeg.position.set(0, -0.3, 2.5);
+        airplane.add(frontLeg);
+
+        // Traseiros
+        const backWheelL = new THREE.Mesh(wheelGeo, tireMat);
+        backWheelL.position.set(-1, -0.8, 0);
+        airplane.add(backWheelL);
+        const legL = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1), new THREE.MeshStandardMaterial({color:0x888888}));
+        legL.position.set(-0.8, -0.3, 0);
+        legL.rotation.z = 0.3;
+        airplane.add(legL);
+
+        const backWheelR = new THREE.Mesh(wheelGeo, tireMat);
+        backWheelR.position.set(1, -0.8, 0);
+        airplane.add(backWheelR);
+        const legR = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1), new THREE.MeshStandardMaterial({color:0x888888}));
+        legR.position.set(0.8, -0.3, 0);
+        legR.rotation.z = -0.3;
+        airplane.add(legR);
+
+        scene.add(airplane);
+
+
+        // --- CENÁRIO: FLÓRIDA & AEROPORTOS ---
+        
+        // Definição das localizações dos aeroportos (Coordenadas no mundo 3D)
+        // MCO (Orlando) no centro (0,0)
+        // MIA (Miami) longe ao Sul (z positivo ou negativo, escolhi +2000 para ser uma viagem)
+        
+        const mcoPos = { x: 0, z: 0 }; 
+        const miaPos = { x: 200, z: 3000 }; // 3000 unidades "ao sul"
+        
+        const worldSize = 8000;
+        const segments = 256; // Mais detalhe
+        const geometry = new THREE.PlaneGeometry(worldSize, worldSize, segments, segments);
+        geometry.rotateX(-Math.PI / 2);
+
+        const vertices = geometry.attributes.position.array;
+        const colors = [];
+
+        // Função para verificar se um ponto está perto de um aeroporto (para achatar o terreno)
+        function getAirportDist(x, z) {
+            const d1 = Math.sqrt((x - mcoPos.x)**2 + (z - mcoPos.z)**2);
+            const d2 = Math.sqrt((x - miaPos.x)**2 + (z - miaPos.z)**2);
+            return Math.min(d1, d2);
+        }
+
+        for (let i = 0; i < vertices.length; i += 3) {
+            const x = vertices[i];
+            const z = vertices[i + 2];
+            
+            // Ruído da Flórida: Muito plano, pouca variação
+            // Escala maior no ruído para áreas maiores de terra/água
+            let y = (Math.sin(x * 0.002) * Math.cos(z * 0.002) * 10) + 
+                    (Math.sin(x * 0.01 + z * 0.005) * 5);
+
+            // Adicionar alguns "Pântanos" (Everglades) diminuindo Y aleatoriamente
+            if (Math.random() > 0.98) y -= 2; 
+
+            // ACHATAR PARA AEROPORTOS
+            // Se estiver perto de MCO ou MIA, forçar altura fixa do solo
+            const distToAirport = getAirportDist(x, z);
+            if (distToAirport < 300) {
+                // Interpolação suave para nivelar o terreno perto do aeroporto
+                y = 2; 
+            } else {
+                // Lógica normal de altura
+                y = Math.max(-5, y); // Fundo dos lagos
+            }
+
+            vertices[i + 1] = y;
+
+            // Cores da Flórida
+            // -5 a 0: Água (Azul Escuro/Verde Pântano)
+            // 0 a 2: Areia/Praia
+            // 2 a 20: Grama Verde Intenso (Vegetação tropical)
+            // > 20: Grama levemente seca
+            
+            // Perto de aeroporto = Concreto/Grama cortada
+            if (distToAirport < 200) {
+                colors.push(0.3, 0.4, 0.3); // Grama de aeroporto
+            }
+            else if (y <= 0) {
+                colors.push(0.0, 0.3, 0.5); // Água pantanosa/Oceano
+            } else if (y < 3) {
+                colors.push(0.8, 0.75, 0.6); // Areia
+            } else {
+                colors.push(0.1, 0.5, 0.1); // Verde Flórida
+            }
+        }
+
+        geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+        geometry.computeVertexNormals();
+
+        const terrainMaterial = new THREE.MeshStandardMaterial({ 
+            vertexColors: true, 
+            roughness: 0.9,
+            flatShading: true 
+        });
+        const terrain = new THREE.Mesh(geometry, terrainMaterial);
+        terrain.receiveShadow = true;
+        scene.add(terrain);
+
+        // Água Infinita (Nível do mar)
+        const waterGeo = new THREE.PlaneGeometry(worldSize, worldSize);
+        waterGeo.rotateX(-Math.PI / 2);
+        const waterMat = new THREE.MeshStandardMaterial({
+            color: 0x1ca3ec,
+            transparent: true,
+            opacity: 0.5,
+            roughness: 0.2,
+            metalness: 0.5
+        });
+        const water = new THREE.Mesh(waterGeo, waterMat);
+        water.position.y = 0.5; 
+        scene.add(water);
+
+        // --- CONSTRUÇÃO DOS AEROPORTOS ---
+        
+        function createAirport(x, z, name) {
+            const group = new THREE.Group();
+            group.position.set(x, 2.1, z); // Levemente acima do terreno nivelado (y=2)
+
+            // Pista Principal (Asfalto)
+            const runwayGeo = new THREE.PlaneGeometry(60, 600); // 60m largura, 600m comprimento
+            runwayGeo.rotateX(-Math.PI / 2);
+            const runwayMat = new THREE.MeshStandardMaterial({ color: 0x333333, roughness: 0.8 });
+            const runway = new THREE.Mesh(runwayGeo, runwayMat);
+            runway.receiveShadow = true;
+            group.add(runway);
+
+            // Marcações da Pista (Faixas brancas)
+            const markingsGeo = new THREE.PlaneGeometry(2, 500);
+            markingsGeo.rotateX(-Math.PI / 2);
+            const markingsMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+            const mark = new THREE.Mesh(markingsGeo, markingsMat);
+            mark.position.y = 0.1;
+            group.add(mark);
+
+            // Prédio do Terminal (Símbólico)
+            const terminalGeo = new THREE.BoxGeometry(80, 20, 40);
+            const terminalMat = new THREE.MeshStandardMaterial({ color: 0xdddddd });
+            const terminal = new THREE.Mesh(terminalGeo, terminalMat);
+            terminal.position.set(80, 10, 0);
+            terminal.castShadow = true;
+            group.add(terminal);
+
+            // Torre de Controle
+            const towerGeo = new THREE.CylinderGeometry(5, 8, 60);
+            const tower = new THREE.Mesh(towerGeo, new THREE.MeshStandardMaterial({color: 0xaaaaaa}));
+            tower.position.set(-60, 30, 0);
+            tower.castShadow = true;
+            group.add(tower);
+            
+            const towerCab = new THREE.CylinderGeometry(10, 8, 10);
+            const cab = new THREE.Mesh(towerCab, new THREE.MeshStandardMaterial({color: 0x3333cc}));
+            cab.position.set(-60, 65, 0);
+            group.add(cab);
+
+            scene.add(group);
+        }
+
+        // Criar MCO e MIA
+        createAirport(mcoPos.x, mcoPos.z, "MCO");
+        createAirport(miaPos.x, miaPos.z, "MIA");
+
+
+        // --- NUVENS (CUMULUS DA FLÓRIDA) ---
+        function createClouds() {
+            const geo = new THREE.BoxGeometry(20, 10, 20);
+            const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7 });
+            
+            for(let i=0; i<200; i++) {
+                const mesh = new THREE.Mesh(geo, mat);
+                // Espalhar bem
+                mesh.position.set(
+                    (Math.random() - 0.5) * 6000,
+                    200 + Math.random() * 300, // Nuvens mais baixas e dispersas
+                    (Math.random() - 0.5) * 6000
+                );
+                mesh.scale.set(2 + Math.random()*3, 1 + Math.random(), 2 + Math.random()*2);
+                scene.add(mesh);
+            }
+        }
+        createClouds();
+
+        // --- LÓGICA DO JOGO ---
+
+        let speed = 0;
+        let maxSpeed = 2.5; // Cessna não é super sônico
+        let baseSpeed = 0.0; // Começa parado na pista
+        let pitch = 0; 
+        let roll = 0;  
+        let yaw = 0;
+        let altitude = 2.5; // Altura do trem de pouso no chão
+
+        // Posicionar avião na cabeceira da pista de MCO
+        airplane.position.set(mcoPos.x, altitude, mcoPos.z - 250);
+        
+        const keys = { ArrowUp: false, ArrowDown: false, ArrowLeft: false, ArrowRight: false, w: false, s: false, a: false, d: false, " ": false, Shift: false };
+
+        window.addEventListener('keydown', (e) => keys[e.key] = true);
+        window.addEventListener('keyup', (e) => keys[e.key] = false);
+
+        let gameActive = false;
+
+        document.getElementById('start-btn').addEventListener('click', () => {
+            document.getElementById('start-screen').style.display = 'none';
+            document.getElementById('ui-layer').style.display = 'block';
+            document.getElementById('controls-hint').style.display = 'block';
+            gameActive = true;
+        });
+
+        function updateHUD() {
+            // Conversões aproximadas
+            const speedKnots = Math.floor(speed * 150); 
+            const altFeet = Math.floor(airplane.position.y * 3.28);
+            
+            // Distâncias
+            const dMCO = Math.sqrt((airplane.position.x - mcoPos.x)**2 + (airplane.position.z - mcoPos.z)**2);
+            const dMIA = Math.sqrt((airplane.position.x - miaPos.x)**2 + (airplane.position.z - miaPos.z)**2);
+
+            document.getElementById('speed-val').innerText = speedKnots;
+            document.getElementById('alt-val').innerText = altFeet;
+            document.getElementById('dist-mco').innerText = (dMCO / 10).toFixed(1);
+            document.getElementById('dist-mia').innerText = (dMIA / 10).toFixed(1);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            if (!gameActive) return;
+
+            const up = keys.ArrowUp || keys.w;
+            const down = keys.ArrowDown || keys.s;
+            const left = keys.ArrowLeft || keys.a;
+            const right = keys.ArrowRight || keys.d;
+            const throttle = keys[" "];
+            const brake = keys.Shift;
+
+            // Motor Lógica
+            if (throttle && speed < maxSpeed) speed += 0.01;
+            if (brake && speed > 0) speed -= 0.02;
+            
+            // Atrito do ar (arrasto)
+            speed *= 0.999; 
+            if (speed < 0) speed = 0;
+
+            // Física de Voo Simplificada
+            const isOnGround = airplane.position.y <= 3.0; // Margem pequena
+
+            // Controles
+            // Só pode levantar o nariz se tiver velocidade
+            const liftFactor = speed * 0.8; 
+            
+            if (up) pitch -= 0.02 * liftFactor;
+            if (down) pitch += 0.02 * liftFactor;
+            if (left) {
+                if(isOnGround) yaw += 0.01 * speed; // Taxi na pista
+                else roll += 0.03; // Banco no ar
+            }
+            if (right) {
+                if(isOnGround) yaw -= 0.01 * speed;
+                else roll -= 0.03;
+            }
+
+            // Auto-estabilização (Cessna é estável)
+            if (!left && !right && !isOnGround) roll *= 0.95;
+            if (!up && !down) pitch *= 0.95;
+
+            // Yaw no ar vira o avião
+            if(!isOnGround) yaw += roll * 0.01;
+
+            airplane.rotation.set(pitch, yaw, -roll);
+
+            // Movimento
+            const moveX = Math.sin(yaw) * speed;
+            const moveZ = Math.cos(yaw) * speed;
+            
+            // Sustentação: Se rápido e nariz pra cima, sobe. Se lento, cai.
+            let verticalSpeed = -Math.sin(pitch) * speed * 2;
+            // Gravidade simples
+            if (!isOnGround) verticalSpeed -= 0.15; // Gravidade puxa pra baixo
+            
+            // Adiciona sustentação passiva das asas baseada na velocidade
+            if (speed > 1.0) verticalSpeed += 0.15; 
+
+            airplane.position.x += moveX;
+            airplane.position.z += moveZ;
+            airplane.position.y += verticalSpeed;
+
+            // Hélice
+            propeller.rotation.z += 0.2 + speed * 2.0;
+            propCenter.rotation.z += 0.2 + speed * 2.0;
+
+            // Colisão com o Chão / Pouso
+            // Altura mínima do trem de pouso é aprox 2.5
+            const groundHeight = 2.5; 
+            if (airplane.position.y < groundHeight) {
+                airplane.position.y = groundHeight;
+                // Se cair muito rápido, "quica" ou bate (aqui apenas zera o pitch pra não enterrar)
+                if (pitch > 0.2) speed *= 0.8; // Pouso forçado freia
+                pitch = 0;
+                roll = 0;
+            }
+
+            // Câmera
+            const cameraOffset = new THREE.Vector3(0, 6, -20); 
+            cameraOffset.applyMatrix4(airplane.matrixWorld);
+            camera.position.lerp(cameraOffset, 0.1);
+            camera.lookAt(airplane.position.x, airplane.position.y + 2, airplane.position.z);
+
+            updateHUD();
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
